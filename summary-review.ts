@@ -1,4 +1,4 @@
-import { complete, type Message, type Model } from "@earendil-works/pi-ai/compat";
+import type { Message, Model, Provider } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadEnabledModelPatterns, modelMatchesEnabledPatterns } from "./summary-model-scope.ts";
 import type { QueryResultData } from "./storage.ts";
@@ -192,14 +192,14 @@ function parseModelSelector(value: string): { provider: string; id: string } {
 async function resolveSummaryModelCandidates(
 	ctx: SummaryGenerationContext,
 	modelOverride?: string,
-): Promise<{ candidates: Array<{ model: Model; apiKey: string; headers?: Record<string, string> }>; errors: string[] }> {
+): Promise<{ candidates: Array<{ model: Model; provider: Provider; apiKey: string; headers?: Record<string, string>; env?: Record<string, string> }>; errors: string[] }> {
 	const enabledModelPatterns = loadEnabledModelPatterns(ctx);
 	const specs: Array<{ provider: string; id: string }> = [];
 	const normalizedOverride = typeof modelOverride === "string" ? modelOverride.trim() : "";
 	if (normalizedOverride.length > 0) specs.push(parseModelSelector(normalizedOverride));
 	specs.push(...PREFERRED_SUMMARY_MODELS);
 
-	const candidates: Array<{ model: Model; apiKey: string; headers?: Record<string, string> }> = [];
+	const candidates: Array<{ model: Model; provider: Provider; apiKey: string; headers?: Record<string, string>; env?: Record<string, string> }> = [];
 	const errors: string[] = [];
 	const seen = new Set<string>();
 	for (const spec of specs) {
@@ -221,7 +221,12 @@ async function resolveSummaryModelCandidates(
 			errors.push(`No API key available for summary model ${value}`);
 			continue;
 		}
-		candidates.push({ model, apiKey: auth.apiKey, headers: auth.headers });
+		const provider = ctx.modelRegistry.getProvider(model.provider);
+		if (!provider) {
+			errors.push(`Summary provider not found: ${model.provider}`);
+			continue;
+		}
+		candidates.push({ model, provider, apiKey: auth.apiKey, headers: auth.headers, env: auth.env });
 	}
 	return { candidates, errors };
 }
@@ -279,7 +284,7 @@ export async function generateSummaryDraft(
 	}
 
 	let lastError = resolved.errors.at(-1);
-	for (const { model, apiKey, headers } of resolved.candidates) {
+	for (const { model, provider, apiKey, headers, env } of resolved.candidates) {
 		const startedAt = Date.now();
 		try {
 			const userMessage: Message = {
@@ -288,7 +293,7 @@ export async function generateSummaryDraft(
 				timestamp: Date.now(),
 			};
 
-			const response = await complete(model, { messages: [userMessage] }, { apiKey, headers, signal });
+			const response = await provider.streamSimple(model, { messages: [userMessage] }, { apiKey, headers, env, signal }).result();
 			if (response.stopReason === "aborted") {
 				throw new Error("Aborted");
 			}
