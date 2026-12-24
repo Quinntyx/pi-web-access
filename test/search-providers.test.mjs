@@ -283,3 +283,48 @@ test("OpenAI search requires web_search and maps domain filters", async () => {
 		"https://openai.com/blog",
 	]);
 });
+
+test("OpenAI auth picks the newest registered provider model instead of stale hardcoded ids", async () => {
+	const home = await mkdtemp(join(tmpdir(), "pi-web-access-openai-auth-"));
+	const child = runChild(`
+		const { resolveOpenAIAuth } = await import(${JSON.stringify(openaiModuleUrl)});
+		const models = [
+			{ id: "gpt-6.2-sol", provider: "openai-codex" },
+			{ id: "gpt-6-luna", provider: "openai-codex" },
+			{ id: "gpt-5.6-luna", provider: "openai-codex" },
+			{ id: "gpt-6.2-sol-pro", provider: "openai-codex" },
+			{ id: "gpt-5.4", provider: "openai" },
+		];
+		const calls = [];
+		const ctx = {
+			modelRegistry: {
+				getAll: () => models,
+				getApiKeyAndHeaders: async (model) => {
+					calls.push(model.id);
+					if (model.provider === "openai-codex") {
+						return { ok: true, apiKey: "codex-jwt", headers: { "X-Test": "yes", "X-Empty": null } };
+					}
+					return { ok: false, error: "no key" };
+				},
+			},
+		};
+		const auth = await resolveOpenAIAuth(ctx);
+		const autoAuth = await resolveOpenAIAuth(undefined);
+		console.log(JSON.stringify({ auth, autoAuth, calls }));
+	`, {
+		HOME: home,
+		USERPROFILE: home,
+		PI_CODING_AGENT_DIR: home,
+	});
+
+	assert.equal(child.status, 0, child.stderr);
+	const output = JSON.parse(child.stdout.trim());
+	assert.deepEqual(output.auth, {
+		provider: "openai-codex",
+		apiKey: "codex-jwt",
+		model: "gpt-6-luna",
+		headers: { "X-Test": "yes" },
+	});
+	assert.deepEqual(output.calls, ["gpt-6-luna"]);
+	assert.equal(output.autoAuth, undefined);
+});

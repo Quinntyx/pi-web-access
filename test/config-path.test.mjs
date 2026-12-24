@@ -175,3 +175,33 @@ test("Gemini API requests include role and gateway auth headers", async () => {
 		],
 	}]);
 });
+
+test("web-search config path expands a leading tilde in PI_CODING_AGENT_DIR", async () => {
+	const root = await mkdtemp(join(tmpdir(), "pi-web-access-tilde-config-"));
+	const home = join(root, "home");
+	const agentDir = join(home, ".config", "pi", "profiles", "tilde-profile");
+	await mkdir(agentDir, { recursive: true });
+	await writeFile(join(agentDir, "web-search.json"), JSON.stringify({ perplexityApiKey: "pplx-from-tilde" }) + "\n", "utf8");
+
+	const child = runChild(`
+		const { getWebSearchConfigDir, getWebSearchConfigPath } = await import(${JSON.stringify(utilsUrl)});
+		const { isPerplexityAvailable } = await import(${JSON.stringify(perplexityUrl)});
+		console.log(JSON.stringify({
+			dir: getWebSearchConfigDir(),
+			path: getWebSearchConfigPath(),
+			available: isPerplexityAvailable(),
+		}));
+	`, {
+		PI_CODING_AGENT_DIR: "~/.config/pi/profiles/tilde-profile",
+		XDG_CONFIG_HOME: undefined,
+		HOME: home,
+		USERPROFILE: home,
+	});
+
+	assert.equal(child.status, 0, child.stderr);
+	assert.deepEqual(JSON.parse(child.stdout), {
+		dir: agentDir,
+		path: join(agentDir, "web-search.json"),
+		available: true,
+	});
+});

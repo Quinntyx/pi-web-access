@@ -1,9 +1,15 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+function expandLeadingTilde(path: string): string {
+	if (path === "~") return homedir();
+	if (path.startsWith("~/") || path.startsWith("~\\")) return join(homedir(), path.slice(2));
+	return path;
+}
+
 export function getWebSearchConfigDir(): string {
-	if (process.env.PI_CODING_AGENT_DIR) return process.env.PI_CODING_AGENT_DIR;
-	if (process.env.XDG_CONFIG_HOME) return join(process.env.XDG_CONFIG_HOME, "pi");
+	if (process.env.PI_CODING_AGENT_DIR) return expandLeadingTilde(process.env.PI_CODING_AGENT_DIR);
+	if (process.env.XDG_CONFIG_HOME) return join(expandLeadingTilde(process.env.XDG_CONFIG_HOME), "pi");
 	return join(homedir(), ".pi");
 }
 

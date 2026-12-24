@@ -9,10 +9,24 @@ const CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
 const CONFIG_PATH = getWebSearchConfigPath();
 const SEARCH_TIMEOUT_MS = 60_000;
 
-const AUTH_MODEL_CANDIDATES = [
-	{ provider: "openai-codex", models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.3-codex-spark", "gpt-5.2", "gpt-5.2-codex"] },
-	{ provider: "openai", models: ["gpt-5.4", "gpt-5.2", "gpt-4.1-mini", "gpt-4o"] },
-] as const;
+const AUTH_PROVIDER_PREFERENCE = ["openai-codex", "openai"] as const;
+const EXCLUDED_MODEL_SEGMENTS = new Set(["pro", "ultra"]);
+const SEARCH_MODEL_PREFERENCES = [
+	(id: string) => id.includes("luna"),
+	(id: string) => /^gpt-\d+(\.\d+)?$/.test(id),
+	(id: string) => /^gpt-\d/.test(id),
+];
+
+function pickSearchModel<T extends { id: string }>(models: readonly T[]): T | undefined {
+	const candidates = models
+		.filter((model) => !model.id.split("-").some((segment) => EXCLUDED_MODEL_SEGMENTS.has(segment)))
+		.sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+	for (const prefers of SEARCH_MODEL_PREFERENCES) {
+		const preferred = candidates.find((model) => prefers(model.id));
+		if (preferred) return preferred;
+	}
+	return candidates[0];
+}
 
 interface WebSearchConfig {
 	openaiApiKey?: unknown;
@@ -117,23 +131,29 @@ function extractAccountId(token: string): string | undefined {
 
 export async function resolveOpenAIAuth(ctx?: ExtensionContext): Promise<OpenAIAuth | undefined> {
 	if (ctx) {
-		const { getModel } = await import("@earendil-works/pi-ai/compat");
-		for (const candidate of AUTH_MODEL_CANDIDATES) {
-			for (const modelId of candidate.models) {
-				const model = getModel(candidate.provider, modelId);
-				if (!model) continue;
-				try {
-					const resolved = await ctx.modelRegistry.getApiKeyAndHeaders(model);
-					if (resolved.ok && resolved.apiKey) {
-						return {
-							provider: candidate.provider,
-							apiKey: resolved.apiKey,
-							model: modelId,
-							headers: resolved.headers ?? {},
-						};
+		let models: ReturnType<typeof ctx.modelRegistry.getAll> = [];
+		try {
+			models = ctx.modelRegistry.getAll();
+		} catch {
+		}
+		for (const provider of AUTH_PROVIDER_PREFERENCE) {
+			const preferred = pickSearchModel(models.filter((model) => model.provider === provider));
+			if (!preferred) continue;
+			try {
+				const resolved = await ctx.modelRegistry.getApiKeyAndHeaders(preferred);
+				if (resolved.ok && resolved.apiKey) {
+					const headers: Record<string, string> = {};
+					for (const [name, value] of Object.entries(resolved.headers ?? {})) {
+						if (typeof value === "string") headers[name] = value;
 					}
-				} catch {
+					return {
+						provider,
+						apiKey: resolved.apiKey,
+						model: preferred.id,
+						headers,
+					};
 				}
+			} catch {
 			}
 		}
 	}

@@ -34,11 +34,18 @@ interface ExaMcpRpcResponse {
 	result?: {
 		content?: Array<{ type?: string; text?: string }>;
 		isError?: boolean;
+		_meta?: Record<string, unknown>;
 	};
 	error?: {
 		code?: number;
 		message?: string;
 	};
+}
+
+class ExaMcpRateLimitError extends Error {
+	constructor() {
+		super(`Exa's free MCP search hit its rate limit. Try again later, or set exaApiKey in ${CONFIG_PATH} or EXA_API_KEY for higher limits (https://dashboard.exa.ai/mcp-key).`);
+	}
 }
 
 export type ExaSearchResult = SearchResponse | null;
@@ -183,6 +190,11 @@ export async function callExaMcp(
 		signal: requestSignal(signal),
 	});
 
+	if (response.status === 429) {
+		await response.body?.cancel();
+		throw new ExaMcpRateLimitError();
+	}
+
 	if (!response.ok) {
 		const errorText = await response.text();
 		throw new Error(`Exa MCP error ${response.status}: ${errorText.slice(0, 300)}`);
@@ -225,10 +237,17 @@ export async function callExaMcp(
 		throw new Error(`Exa MCP error${code}: ${message}`);
 	}
 
+	if (parsed.result?._meta?.["ai.exa/rateLimited"] === true) {
+		throw new ExaMcpRateLimitError();
+	}
+
 	if (parsed.result?.isError) {
 		const message = parsed.result.content
 			?.find(item => item.type === "text" && typeof item.text === "string")
 			?.text?.trim();
+		if (message && /rate limit/i.test(message)) {
+			throw new ExaMcpRateLimitError();
+		}
 		throw new Error(message || "Exa MCP returned an error");
 	}
 
