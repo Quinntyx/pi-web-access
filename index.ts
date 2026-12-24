@@ -161,10 +161,11 @@ function normalizeCuratorTimeoutSeconds(value: unknown): number | undefined {
 	return Math.min(normalized, MAX_CURATOR_TIMEOUT_SECONDS);
 }
 
-function resolveWorkflow(input: unknown, hasUI: boolean): WebSearchWorkflow {
+function resolveWorkflow(input: unknown, canOpenBrowser: boolean): WebSearchWorkflow {
 	const normalized = typeof input === "string" ? input.trim().toLowerCase() : "";
 	if (normalized === "auto-summary") return "auto-summary";
-	if (!hasUI) return "none";
+	// Background agent sessions (RPC, JSON, print) have no human at the browser; never auto-open the curator there.
+	if (!canOpenBrowser) return "none";
 	if (normalized === "none") return "none";
 	return "summary-review";
 }
@@ -1270,7 +1271,7 @@ export default function (pi: ExtensionAPI) {
 				: (params.query !== undefined ? [params.query] : []);
 			const queryList = normalizeQueryList(rawQueryList);
 			const configWorkflow = loadConfigForExtensionInit().workflow;
-			const workflow = resolveWorkflow(params.workflow ?? configWorkflow, ctx?.hasUI !== false);
+			const workflow = resolveWorkflow(params.workflow ?? configWorkflow, ctx?.mode === "tui");
 			const shouldCurate = workflow === "summary-review";
 
 			if (queryList.length === 0) {
@@ -2204,6 +2205,10 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("websearch", {
 		description: "Open web search curator",
 		handler: async (args, ctx) => {
+			if (ctx.mode !== "tui") {
+				ctx.ui.notify("The web search curator needs an interactive terminal session; it will not open a browser from a background agent session.", "error");
+				return;
+			}
 			const sessionToken = randomUUID();
 			const commandCallId = `cmd:${sessionToken}`;
 			closeCurator(commandCallId);
